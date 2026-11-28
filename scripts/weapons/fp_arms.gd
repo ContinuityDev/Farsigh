@@ -1,25 +1,40 @@
 class_name FpArms
 extends RefCounted
-## WRAD CC0 arms. Shoulders stay fixed in camera space. Two-bone IK puts the
-## hands on the gun every frame, including aim, sway, bob and reloads.
+## First-person sleeves and gloves. Shoulders stay fixed in camera space.
+## Two-bone IK puts the wrists on the gun. Finger curls are authored per grip
+## (trigger finger, handguard cup, pistol, mag, shell, bow) instead of a
+## single fist. The mesh is bound with bone +Y along the limb and bone +Z
+## toward the back of the hand, so a grip is a rotation around local X.
 
 
-const ARMS_SCENE := preload("res://assets/weapons/cc0/fps_arms.glb")
-## 1.45x the previous body. The forearm then reads about one and a half
-## magazine-widths at the wrist, and the hand matches the pistol grip.
-const BODY_SCALE := 0.123
-const WRIST_BEND_MAX := 0.95
+const ARMS_SCENE := preload("res://assets/weapons/cc0/fp_view_arms.glb")
+const BODY_SCALE := 1.0
+# The forearm comes up from below the frame. The hand has to fold forward
+# onto the grip, which is well past a real wrist's range. Honour the authored
+# aim unless the joint would fold back on itself.
+const WRIST_BEND_MAX := 2.2
 
-# Camera space: +X right, +Y up, -Z forward.
-# Hip right sits lower and less wide so the forearm rises at about 45 degrees
-# from the bottom-right corner. Left sits further back so that arm runs
-# longer and straighter under the handguard.
-const SHOULDER_R := Vector3(0.50, -0.62, -0.34)
-const SHOULDER_L := Vector3(-0.36, -0.46, -0.46)
-# ADS drops the shoulders and pulls them back so the forearms fall below
-# the frame and only the wrists stay in view.
-const SHOULDER_R_ADS := Vector3(0.05, -0.90, -0.02)
-const SHOULDER_L_ADS := Vector3(-0.04, -0.86, -0.02)
+# Camera space: +X right, +Y up, -Z forward. Shoulders sit below the frame so
+# the forearm is what enters: right from the bottom-right at about 45 degrees,
+# left from the bottom-left, both with the elbow tucked down rather than flared.
+# Deeper than the camera so the forearm crosses the lower corner instead of
+# rising out of the bottom-centre. ADS shoulders stay low and forward of the lens.
+# Far enough to the side that the forearm crosses the lower corner at about 45
+# degrees, and deep enough that it is not a stub rising out of the bottom edge.
+const SHOULDER_R := Vector3(0.46, -0.42, -0.16)
+const SHOULDER_L := Vector3(-0.50, -0.38, -0.18)
+const SHOULDER_R_ADS := Vector3(0.26, -0.52, -0.22)
+const SHOULDER_L_ADS := Vector3(-0.18, -0.50, -0.22)
+
+# Bend the elbow down. A little lateral bias tucks it instead of locking the arm straight.
+const BEND_R := Vector3(0.18, -1.0, 0.05)
+const BEND_L := Vector3(-0.22, -1.0, 0.04)
+const BEND_R_ADS := Vector3(0.04, -1.0, 0.0)
+const BEND_L_ADS := Vector3(-0.06, -1.0, 0.0)
+
+# Sleeve roll. Both bones share this hint so the tartan does not twist at the elbow.
+const DORSAL_R := Vector3(0.20, 0.45, 0.85)
+const DORSAL_L := Vector3(-0.20, 0.45, 0.85)
 
 
 static func attach(host: Node3D) -> Skeleton3D:
@@ -31,13 +46,12 @@ static func attach(host: Node3D) -> Skeleton3D:
 	if skel == null:
 		return null
 	var arms := skel.get_parent() as Node3D
-	arms.scale = Vector3.ONE * BODY_SCALE
+	if arms != null:
+		arms.scale = Vector3.ONE * BODY_SCALE
 	if mesh:
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mesh.extra_cull_margin = 8.0
-		mesh.custom_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
-		# The sleeve faces the camera on one side of the bend and away on the
-		# other. Keep both so a tucked elbow never disappears.
+		mesh.custom_aabb = AABB(Vector3(-2.5, -2.5, -2.5), Vector3(5, 5, 5))
 		for s in mesh.mesh.get_surface_count():
 			var mat := mesh.get_active_material(s)
 			if mat == null:
@@ -49,291 +63,416 @@ static func attach(host: Node3D) -> Skeleton3D:
 	return skel
 
 
-static func solve(skel: Skeleton3D, gun: Node3D, camera: Node3D, right_local: Vector3, left_local: Vector3, ads: float, style: String) -> void:
+static func solve(skel: Skeleton3D, gun: Node3D, camera: Node3D, right_local: Vector3, left_local: Vector3, ads: float, style: String, left_pose: String = "") -> void:
 	if skel == null or gun == null or camera == null:
 		return
 	var u := clampf(ads, 0.0, 1.0)
-	# The rig is a child of the gun, scaled by BODY_SCALE, so gun-local / scale
-	# is skeleton space. That is the space the skin was bound in.
 	var to_gun := gun.global_transform.affine_inverse()
-	var sh_r := (to_gun * (camera.global_transform * SHOULDER_R.lerp(SHOULDER_R_ADS, u))) / BODY_SCALE
-	var sh_l := (to_gun * (camera.global_transform * SHOULDER_L.lerp(SHOULDER_L_ADS, u))) / BODY_SCALE
-	# While aiming, the hands drop under the gun so the forearms leave through
-	# the bottom of the frame. A thin barrel (shotgun) needs a bigger drop
-	# or the sleeves sit on the crosshair.
-	var drop := 0.16 if style == "shotgun" else 0.06
-	var wr_r := (right_local + Vector3(0.0, -drop * 0.45, 0.0) * u) / BODY_SCALE
-	var wr_l := (left_local + Vector3(0.0, -drop, 0.04) * u) / BODY_SCALE
+	var hip_r := _hip_shoulder("r", style)
+	var hip_l := _hip_shoulder("l", style)
+	var sh_r := _to_skel(to_gun, camera, hip_r.lerp(SHOULDER_R_ADS, u))
+	var sh_l := _to_skel(to_gun, camera, hip_l.lerp(SHOULDER_L_ADS, u))
+	var wr_r := _clamp_reach(skel, "r", sh_r, right_local / BODY_SCALE)
+	var wr_l := _clamp_reach(skel, "l", sh_l, left_local / BODY_SCALE)
+	# Pull the wrists onto the camera side of the gun so the palms sit on the
+	# grip instead of inside the receiver.
+	wr_r = _clamp_reach(skel, "r", sh_r, wr_r + _cam_nudge(gun, camera, Vector3(-0.015, -0.020, 0.028)))
+	wr_l = _clamp_reach(skel, "l", sh_l, wr_l + _cam_nudge(gun, camera, Vector3(0.000, 0.006, 0.016)))
+	if style == "throw" or style == "knife" or style == "melee":
+		wr_l = _clamp_reach(skel, "l", sh_l, _to_skel(to_gun, camera, Vector3(-0.16, -0.62, -0.30)))
 	var pole_basis := gun.global_transform.basis.orthonormalized().inverse() * camera.global_transform.basis
-	# Right pole is mostly downward, with only a little outward bias,
-	# so the elbow tucks instead of flaring into a chicken wing.
-	var pole_r: Vector3 = pole_basis * Vector3(0.16, -0.7, 0.04).lerp(Vector3(0.08, -1.35, 0.02), u)
-	var pole_l: Vector3 = pole_basis * Vector3(-0.22, -0.7, 0.12).lerp(Vector3(-0.1, -1.2, 0.04), u)
-	_pose_arm(skel, "r", sh_r, wr_r, _right_fingers(style), _right_palm(style), pole_r)
+	var bend_r: Vector3 = pole_basis * BEND_R.lerp(BEND_R_ADS, u)
+	var bend_l: Vector3 = pole_basis * BEND_L.lerp(BEND_L_ADS, u)
+	var dorsal_r: Vector3 = pole_basis * DORSAL_R
+	var dorsal_l: Vector3 = pole_basis * DORSAL_L
+	var right_curl := _right_curl(style)
+	var left_curl := _left_curl(style, left_pose)
+	var finger_r := _right_finger(style)
+	var palm_r := _right_palm(style)
+	var finger_l := _left_finger(style, left_pose)
+	var palm_l := _left_palm(style, left_pose)
+	# Long guns: aim the hands in camera space so the curl meets the gun we see.
 	if style == "pistol":
-		_curl(skel, "r", 0.85, 1.45)
-	elif style == "melee" or style == "bat":
-		_curl(skel, "r", 1.1, 1.35)
-	else:
-		# Index stays along the trigger guard; the other fingers close on the grip.
-		_curl(skel, "r", 0.62, 1.85)
-	if style == "throw":
-		_pose_arm(skel, "l", sh_l, sh_l + Vector3(-0.4, -2.2, 0.4), Vector3(0, -1, 0), Vector3(-1, 0, 0), pole_l)
-		_curl(skel, "l", 0.4, 0.5)
-		return
-	_pose_arm(skel, "l", sh_l, wr_l, _left_fingers(style), _left_palm(style), pole_l)
-	_curl(skel, "l", 0.7 if style != "pistol" else 0.45, 1.35)
+		finger_r = _from_cam(gun, camera, Vector3(-0.10, 0.62, -0.78))
+		palm_r = _from_cam(gun, camera, Vector3(0.25, -0.10, -0.92))
+		finger_l = _from_cam(gun, camera, Vector3(0.05, 0.35, -0.93))
+		palm_l = _from_cam(gun, camera, Vector3(-0.15, 0.85, -0.20))
+	elif style != "bow" and style != "knife" and style != "melee" and style != "bat" and style != "throw":
+		# Fingers run along the barrel. Palm faces into the gun so the curl
+		# wraps the grip instead of sticking up into the air.
+		# Mostly up the grip, curling forward into the handle.
+		finger_r = _from_cam(gun, camera, Vector3(-0.25, 0.90, -0.35))
+		palm_r = _from_cam(gun, camera, Vector3(0.29, -0.22, -0.78))
+		if left_pose == "":
+			finger_l = _from_cam(gun, camera, Vector3(-0.40, 0.05, -0.91))
+			palm_l = _from_cam(gun, camera, Vector3(0.15, 0.90, -0.25))
+	_pose_arm(skel, "r", sh_r, wr_r, finger_r, palm_r, bend_r, dorsal_r, right_curl)
+	_pose_arm(skel, "l", sh_l, wr_l, finger_l, palm_l, bend_l, dorsal_l, left_curl)
 	skel.force_update_all_bone_transforms()
 
 
 static func right_offset(style: String) -> Vector3:
-	if style == "melee" or style == "bat":
-		return Vector3(0.02, 0.0, 0.03)
-	if style == "pistol":
-		return Vector3(0.03, -0.02, 0.02)
-	# Bigger hand: sit the wrist just outside the handle so the palm, not the
-	# wrist bone, lands on the grip.
-	return Vector3(0.055, -0.048, 0.0)
+	match style:
+		"pistol":
+			return Vector3(0.022, -0.012, 0.010)
+		"bow":
+			return Vector3(0.016, -0.028, 0.006)
+		"knife", "melee", "bat":
+			return Vector3(0.010, -0.018, 0.012)
+		"throw":
+			return Vector3(0.000, -0.012, 0.000)
+		_:
+			# Wrist sits just outside and behind the grip so the palm, not the
+			# wrist bone, lands on the handle and the index can lie on the guard.
+			# Below and outside the grip. Fingers point up the handle from here.
+			return Vector3(0.012, -0.008, 0.010)
 
 
 static func left_offset(style: String) -> Vector3:
+	match style:
+		"pistol":
+			return Vector3(-0.006, -0.018, 0.008)
+		"bow":
+			return Vector3(0.000, -0.006, 0.012)
+		"bat":
+			return Vector3(0.000, -0.016, 0.018)
+		"knife", "melee", "throw":
+			return Vector3.ZERO
+		_:
+			# Under the handguard: palm faces up, fingers reach forward.
+			return Vector3(0.000, -0.010, 0.008)
+
+
+static func _hip_shoulder(side: String, style: String) -> Vector3:
 	if style == "pistol":
-		return Vector3(0.0, -0.012, 0.02)
+		return Vector3(0.30, -0.44, -0.20) if side == "r" else Vector3(-0.04, -0.42, -0.20)
+	if style == "throw" or style == "knife" or style == "melee":
+		return Vector3(0.34, -0.42, -0.20) if side == "r" else Vector3(-0.28, -0.58, -0.18)
 	if style == "bow":
-		return Vector3(-0.015, 0.0, 0.03)
-	if style == "melee" or style == "bat":
-		return Vector3(0.015, 0.0, 0.03)
-	return Vector3(-0.01, -0.012, 0.02)
+		return Vector3(0.30, -0.48, -0.18) if side == "r" else Vector3(-0.34, -0.46, -0.18)
+	return SHOULDER_R if side == "r" else SHOULDER_L
 
 
-static func _right_fingers(style: String) -> Vector3:
-	if style == "melee" or style == "bat":
-		return Vector3(-0.2, -0.15, -1.0)
-	if style == "pistol":
-		return Vector3(0.1, -0.85, -0.4)
-	# Across the front of the grip, toward the trigger guard.
-	return Vector3(-0.35, -0.85, -0.4)
+static func _from_cam(gun: Node3D, camera: Node3D, cam_dir: Vector3) -> Vector3:
+	return (gun.global_transform.basis.inverse() * (camera.global_transform.basis * cam_dir)).normalized()
+
+
+static func _cam_nudge(gun: Node3D, camera: Node3D, cam_offset: Vector3) -> Vector3:
+	return gun.global_transform.basis.inverse() * (camera.global_transform.basis * cam_offset)
+
+
+static func _to_skel(to_gun: Transform3D, camera: Node3D, cam_point: Vector3) -> Vector3:
+	return (to_gun * (camera.global_transform * cam_point)) / BODY_SCALE
+
+
+static func _clamp_reach(skel: Skeleton3D, side: String, shoulder: Vector3, wrist: Vector3) -> Vector3:
+	var lens := _lengths(skel, side)
+	var upper_len: float = lens.x
+	var fore_len: float = lens.y
+	var delta := wrist - shoulder
+	var dist := delta.length()
+	if dist < 0.0001:
+		return wrist
+	var reach := upper_len + fore_len - 0.004
+	var minimum := absf(upper_len - fore_len) + 0.02
+	if dist > reach:
+		return shoulder + delta * (reach / dist)
+	if dist < minimum:
+		return shoulder + delta * (minimum / dist)
+	return wrist
+
+
+static func _lengths(skel: Skeleton3D, side: String) -> Vector2:
+	var upper := skel.find_bone("bicep." + side)
+	var fore := skel.find_bone("forearm." + side)
+	var wrist := skel.find_bone("wrist." + side)
+	if upper < 0 or fore < 0 or wrist < 0:
+		return Vector2(0.34, 0.32)
+	var upper_len := skel.get_bone_global_rest(upper).origin.distance_to(skel.get_bone_global_rest(fore).origin)
+	var fore_len := skel.get_bone_global_rest(fore).origin.distance_to(skel.get_bone_global_rest(wrist).origin)
+	return Vector2(upper_len, fore_len)
+
+
+static func _right_curl(style: String) -> String:
+	match style:
+		"pistol":
+			return "pistol"
+		"knife", "melee", "bat", "throw":
+			return "fist"
+		"bow":
+			return "bow_grip"
+		_:
+			return "trigger"
+
+
+static func _left_curl(style: String, left_pose: String) -> String:
+	if left_pose == "mag":
+		return "mag"
+	if left_pose == "shell" or left_pose == "arrow":
+		return "pinch"
+	match style:
+		"pistol":
+			return "pistol_support"
+		"bow":
+			return "pinch"
+		"bat":
+			return "fist"
+		"knife", "melee", "throw":
+			return "relaxed"
+		"shotgun":
+			return "pump"
+		_:
+			return "cup"
+
+
+static func _right_finger(style: String) -> Vector3:
+	# Where the knuckles point while the index is still nearly straight.
+	match style:
+		"pistol":
+			return Vector3(-0.04, 0.15, -0.99)
+		"bow":
+			return Vector3(-0.55, -0.45, -0.70)
+		"knife", "melee", "bat":
+			return Vector3(0.05, -0.25, -0.97)
+		"throw":
+			return Vector3(0.10, -0.75, -0.55)
+		_:
+			# Along the trigger guard. The other fingers curl off this line onto the grip.
+			return Vector3(-0.06, -0.12, -0.99)
 
 
 static func _right_palm(style: String) -> Vector3:
-	if style == "pistol":
-		return Vector3(0.85, 0.1, 0.35)
-	# Thumb back along the grip so the palm faces into it and the curl wraps.
-	return Vector3(0.05, 0.35, 1.0)
+	match style:
+		"pistol":
+			return Vector3(-0.96, 0.10, 0.22)
+		"bow":
+			return Vector3(-0.20, -0.15, 0.96)
+		"throw":
+			return Vector3(-0.25, 0.35, 0.90)
+		_:
+			# Into the grip, from the right side.
+			return Vector3(-0.94, 0.08, 0.28)
 
 
-static func _left_fingers(style: String) -> Vector3:
-	if style == "bow" or style == "melee" or style == "bat":
-		return Vector3(0.2, -0.2, -1.0)
-	if style == "pistol":
-		return Vector3(0.1, -0.8, -0.35)
-	return Vector3(-0.05, 1.0, -0.2)
+static func _left_finger(style: String, left_pose: String) -> Vector3:
+	if left_pose == "mag":
+		return Vector3(-0.10, -0.45, -0.88)
+	if left_pose == "shell" or left_pose == "arrow":
+		return Vector3(0.05, -0.15, -0.98)
+	match style:
+		"pistol":
+			return Vector3(0.15, -0.20, -0.96)
+		"bow":
+			return Vector3(0.15, -0.10, -0.98)
+		"bat":
+			return Vector3(-0.05, -0.20, -0.97)
+		_:
+			# Forward under the barrel, a little inward.
+			return Vector3(0.18, 0.08, -0.98)
 
 
-static func _left_palm(style: String) -> Vector3:
-	if style == "pistol" or style == "bow":
-		return Vector3(-0.7, 0.2, 0.4)
-	return Vector3(-1.0, 0.15, 0.1)
+static func _left_palm(style: String, left_pose: String) -> Vector3:
+	if left_pose == "mag":
+		return Vector3(0.25, 0.90, 0.30)
+	if left_pose == "shell":
+		return Vector3(0.35, 0.55, 0.75)
+	if left_pose == "arrow":
+		return Vector3(-0.15, 0.35, 0.92)
+	match style:
+		"pistol":
+			return Vector3(0.80, 0.45, 0.35)
+		"bow":
+			return Vector3(-0.85, 0.15, 0.40)
+		"bat":
+			return Vector3(-0.90, -0.10, 0.35)
+		_:
+			# Palm up, into the underside of the handguard.
+			return Vector3(0.08, 0.96, 0.18)
 
 
-static func _pose_arm(skel: Skeleton3D, side: String, shoulder: Vector3, wrist: Vector3, finger_dir: Vector3, palm_dir: Vector3, pole: Vector3) -> void:
-	var shoulder_b := skel.find_bone("shoulder." + side)
+static func _curl_table(name: String) -> Dictionary:
+	match name:
+		"pistol":
+			return {
+				"index": [0.30, 0.14, 0.08],
+				"middle": [1.35, 1.50, 1.05],
+				"ring": [1.45, 1.55, 1.05],
+				"pinky": [1.50, 1.50, 1.00],
+				"thumb": [0.45, 0.60, 0.35],
+			}
+		"cup":
+			return {
+				"index": [0.85, 0.55, 0.28],
+				"middle": [0.95, 0.65, 0.32],
+				"ring": [1.05, 0.70, 0.36],
+				"pinky": [1.10, 0.72, 0.36],
+				"thumb": [0.45, 0.55, 0.28],
+			}
+		"pump":
+			return {
+				"index": [0.95, 0.70, 0.40],
+				"middle": [1.05, 0.80, 0.48],
+				"ring": [1.10, 0.85, 0.50],
+				"pinky": [1.15, 0.85, 0.50],
+				"thumb": [0.50, 0.65, 0.35],
+			}
+		"fist":
+			return {
+				"index": [1.20, 1.40, 0.95],
+				"middle": [1.30, 1.50, 1.05],
+				"ring": [1.35, 1.55, 1.05],
+				"pinky": [1.40, 1.45, 1.00],
+				"thumb": [0.70, 0.85, 0.50],
+			}
+		"mag":
+			return {
+				"index": [1.00, 1.15, 0.75],
+				"middle": [1.10, 1.25, 0.85],
+				"ring": [1.15, 1.30, 0.88],
+				"pinky": [1.20, 1.25, 0.82],
+				"thumb": [0.60, 0.75, 0.42],
+			}
+		"pinch":
+			return {
+				"index": [0.65, 0.80, 0.45],
+				"middle": [0.70, 0.85, 0.50],
+				"ring": [1.05, 0.95, 0.55],
+				"pinky": [1.15, 0.95, 0.55],
+				"thumb": [0.60, 0.75, 0.40],
+			}
+		"pistol_support":
+			return {
+				"index": [0.85, 0.65, 0.35],
+				"middle": [0.95, 0.75, 0.42],
+				"ring": [1.05, 0.80, 0.45],
+				"pinky": [1.10, 0.80, 0.45],
+				"thumb": [0.50, 0.60, 0.32],
+			}
+		"bow_grip":
+			return {
+				"index": [1.05, 1.15, 0.70],
+				"middle": [1.15, 1.25, 0.80],
+				"ring": [1.20, 1.30, 0.82],
+				"pinky": [1.25, 1.25, 0.75],
+				"thumb": [0.55, 0.70, 0.40],
+			}
+		"relaxed":
+			return {
+				"index": [0.30, 0.20, 0.12],
+				"middle": [0.38, 0.26, 0.14],
+				"ring": [0.42, 0.28, 0.15],
+				"pinky": [0.48, 0.30, 0.16],
+				"thumb": [0.22, 0.28, 0.14],
+			}
+		_:
+			# Rifle trigger hand: index along the guard, the other three closed.
+			return {
+				"index": [0.75, 0.50, 0.28],
+				"middle": [1.15, 1.25, 0.85],
+				"ring": [1.25, 1.35, 0.90],
+				"pinky": [1.30, 1.30, 0.85],
+				"thumb": [0.35, 0.40, 0.22],
+			}
+
+
+static func _pose_arm(skel: Skeleton3D, side: String, shoulder: Vector3, wrist: Vector3, finger_dir: Vector3, palm_dir: Vector3, bend: Vector3, dorsal: Vector3, curl_name: String) -> void:
 	var upper := skel.find_bone("bicep." + side)
 	var fore := skel.find_bone("forearm." + side)
 	var wrist_b := skel.find_bone("wrist." + side)
 	if upper < 0 or fore < 0 or wrist_b < 0:
 		return
-	var upper_len := skel.get_bone_global_rest(upper).origin.distance_to(skel.get_bone_global_rest(fore).origin)
-	var fore_len := skel.get_bone_global_rest(fore).origin.distance_to(skel.get_bone_global_rest(wrist_b).origin)
-	var clav_len := 0.4
-	if shoulder_b >= 0:
-		clav_len = skel.get_bone_global_rest(shoulder_b).origin.distance_to(skel.get_bone_global_rest(upper).origin)
-	# Clamp to the real bone length. The elbow bends; the arm does not stretch.
-	var elbow := _elbow(shoulder, wrist, pole, upper_len, fore_len)
+	var lens := _lengths(skel, side)
+	var elbow := _elbow(shoulder, wrist, bend, lens.x, lens.y)
 	var upper_dir := elbow - shoulder
 	var fore_dir := wrist - elbow
-	if shoulder_b >= 0:
-		var clav := shoulder - upper_dir.normalized() * clav_len
-		_pose_bone(skel, shoulder_b, clav, shoulder - clav, pole, 0.0)
-	_pose_bone(skel, upper, shoulder, upper_dir, pole, 0.0)
-	# Forearm stays in the same bend plane as the upper arm, so the tartan
-	# runs straight. Wrist roll is split onto the two twist bones.
-	var fore_basis := _posed_basis(skel.get_bone_global_rest(fore).basis, fore_dir, pole, 0.0)
-	var hand := _limit_bend(_hand_basis(skel, wrist_b, side, finger_dir, palm_dir), fore_dir, WRIST_BEND_MAX)
-	# Most of the roll lives in the forearm basis, so the wrist joint only
-	# keeps a short bend. The last part is split across the two twist bones.
-	var bone_dir := fore_dir.normalized()
-	var roll := _signed_angle(fore_basis.x, hand.x, bone_dir)
-	var carry := clampf(roll, -0.45, 0.45)
-	var shared := roll - carry
-	fore_basis = Basis(Quaternion(bone_dir, shared)) * fore_basis
-	skel.set_bone_global_pose_override(fore, Transform3D(fore_basis, elbow), 1.0, true)
-	# The big roll is already in the forearm. Only the last short part is
-	# spread down the sleeve, so the wrist joint is not doing all of it.
-	var twist0 := skel.find_bone("forearm.Twist0." + side)
-	var twist1 := skel.find_bone("forearm.Twist1." + side)
-	if twist0 >= 0:
-		var b0 := Basis(Quaternion(bone_dir, carry * 0.25)) * fore_basis
-		skel.set_bone_global_pose_override(twist0, Transform3D(b0, elbow), 1.0, true)
-	if twist1 >= 0:
-		var b1 := Basis(Quaternion(bone_dir, carry * 0.55)) * fore_basis
-		skel.set_bone_global_pose_override(twist1, Transform3D(b1, elbow.lerp(wrist, 0.5)), 1.0, true)
-	skel.set_bone_global_pose_override(wrist_b, Transform3D(hand, wrist), 1.0, true)
+	_aim_bone(skel, upper, shoulder, upper_dir, dorsal)
+	_aim_bone(skel, fore, elbow, fore_dir, dorsal)
+	var hand := _hand_basis(finger_dir, palm_dir)
+	hand = _limit_bend(hand, fore_dir, WRIST_BEND_MAX)
+	var wrist_xf := Transform3D(hand, wrist)
+	skel.set_bone_global_pose_override(wrist_b, wrist_xf, 1.0, true)
+	_curl_fingers(skel, side, wrist_xf, _curl_table(curl_name))
 
 
-static func _hand_basis(skel: Skeleton3D, wrist_b: int, side: String, finger_dir: Vector3, palm_dir: Vector3) -> Basis:
-	var rest := skel.get_bone_global_rest(wrist_b)
-	var mid := skel.find_bone("finger_middle1." + side)
-	var thumb := skel.find_bone("finger_thumb1." + side)
-	var fwd := Vector3(0, 1, 0)
-	var side_axis := Vector3(1, 0, 0)
-	if mid >= 0:
-		fwd = rest.basis.inverse() * (skel.get_bone_global_rest(mid).origin - rest.origin)
-	if thumb >= 0:
-		side_axis = rest.basis.inverse() * (skel.get_bone_global_rest(thumb).origin - rest.origin)
-	if fwd.length_squared() < 0.0001:
-		fwd = Vector3(0, 1, 0)
-	fwd = fwd.normalized()
-	side_axis = (side_axis - fwd * side_axis.dot(fwd))
-	if side_axis.length_squared() < 0.0001:
-		side_axis = Vector3(1, 0, 0)
-	side_axis = side_axis.normalized()
-	var up := fwd.cross(side_axis).normalized()
-	var local_b := Basis(side_axis, up, fwd)
-	var wz := finger_dir.normalized()
-	if wz.length_squared() < 0.0001:
-		wz = Vector3(0, -1, 0)
-	var wx := palm_dir - wz * palm_dir.dot(wz)
-	if wx.length_squared() < 0.0001:
-		wx = Vector3.UP.cross(wz)
-	wx = wx.normalized()
-	var wy := wz.cross(wx).normalized()
-	wx = wy.cross(wz).normalized()
-	return Basis(wx, wy, wz) * local_b.inverse()
-
-
-static func _pose_bone(skel: Skeleton3D, idx: int, origin: Vector3, dir: Vector3, pole: Vector3, roll: float) -> void:
-	if idx < 0:
+static func _aim_bone(skel: Skeleton3D, idx: int, origin: Vector3, dir: Vector3, dorsal: Vector3) -> void:
+	if dir.length_squared() < 0.000001:
 		return
-	var basis := _posed_basis(skel.get_bone_global_rest(idx).basis, dir, pole, roll)
+	var basis := _aim_basis(dir, dorsal)
 	skel.set_bone_global_pose_override(idx, Transform3D(basis, origin), 1.0, true)
 
 
-static func _posed_basis(rest_basis: Basis, dir: Vector3, pole: Vector3, roll: float) -> Basis:
-	var swung := _swing(rest_basis, dir)
-	var aligned := _align_pole(swung, dir, pole)
-	if absf(roll) < 0.0001:
-		return aligned
-	return Basis(Quaternion(dir.normalized(), roll)) * aligned
-
-
-static func _swing(rest_basis: Basis, dir: Vector3) -> Basis:
-	var rest_y := rest_basis.y
-	if rest_y.length_squared() < 0.0001:
-		rest_y = Vector3.UP
-	rest_y = rest_y.normalized()
-	var d := dir.normalized()
-	var c := clampf(rest_y.dot(d), -1.0, 1.0)
-	if c > 0.9999:
-		return rest_basis
-	if c < -0.9999:
-		var axis := rest_y.cross(Vector3.FORWARD)
-		if axis.length_squared() < 0.0001:
-			axis = Vector3.RIGHT
-		return Basis(Quaternion(axis.normalized(), PI)) * rest_basis
-	return Basis(Quaternion(rest_y, d)) * rest_basis
-
-
-static func _align_pole(basis: Basis, dir: Vector3, pole: Vector3) -> Basis:
-	var d := dir.normalized()
-	var want := pole - d * pole.dot(d)
-	if want.length_squared() < 0.0001:
-		return basis
-	want = want.normalized()
-	# Z, not X: the sleeve's outer face stays toward the camera when the
-	# pole (down) is the bone's Z. Aligning X rolled the tartan inside out.
-	var have := basis.z - d * basis.z.dot(d)
-	if have.length_squared() < 0.0001:
-		return basis
-	have = have.normalized()
-	var ang := atan2(d.dot(have.cross(want)), have.dot(want))
-	return Basis(Quaternion(d, ang)) * basis
-
-
-static func _signed_angle(a: Vector3, b: Vector3, axis: Vector3) -> float:
-	var aa := a - axis * a.dot(axis)
-	var bb := b - axis * b.dot(axis)
-	if aa.length_squared() < 0.0001 or bb.length_squared() < 0.0001:
-		return 0.0
-	aa = aa.normalized()
-	bb = bb.normalized()
-	return atan2(axis.dot(aa.cross(bb)), aa.dot(bb))
-
-
-static func _limit_bend(hand: Basis, fore_dir: Vector3, max_ang: float) -> Basis:
-	var d := fore_dir.normalized()
-	var full := hand.y.angle_to(d)
-	if full <= max_ang or full < 0.0001:
-		return hand
-	var q := Quaternion(hand.y, d)
-	if q.get_angle() < 0.0001:
-		return hand
-	return Basis(Quaternion(q.get_axis(), full - max_ang)) * hand
-
-
-static func _look_y(dir: Vector3, pole: Vector3) -> Basis:
+static func _aim_basis(dir: Vector3, dorsal: Vector3) -> Basis:
 	var y := dir.normalized()
-	if y.length_squared() < 0.0001:
-		y = Vector3.UP
-	var z := pole - y * pole.dot(y)
-	if z.length_squared() < 0.0001:
-		z = Vector3.FORWARD.cross(y)
+	var z := dorsal - y * dorsal.dot(y)
+	if z.length_squared() < 0.000001:
+		z = y.cross(Vector3.RIGHT)
+		if z.length_squared() < 0.000001:
+			z = y.cross(Vector3.UP)
 	z = z.normalized()
 	var x := y.cross(z).normalized()
 	z = x.cross(y).normalized()
 	return Basis(x, y, z)
 
 
-static func _elbow(shoulder: Vector3, target: Vector3, pole: Vector3, upper_len: float, fore_len: float) -> Vector3:
+static func _hand_basis(finger_dir: Vector3, palm_dir: Vector3) -> Basis:
+	var y := finger_dir.normalized()
+	if y.length_squared() < 0.0001:
+		y = Vector3(0, -1, 0)
+	# Palm faces palm_dir, so the back of the hand (bone +Z) faces the other way.
+	var z := -palm_dir
+	z = z - y * z.dot(y)
+	if z.length_squared() < 0.000001:
+		z = y.cross(Vector3.RIGHT)
+	z = z.normalized()
+	var x := y.cross(z).normalized()
+	z = x.cross(y).normalized()
+	return Basis(x, y, z)
+
+
+static func _limit_bend(hand: Basis, fore_dir: Vector3, max_ang: float) -> Basis:
+	var d := fore_dir.normalized()
+	if d.length_squared() < 0.000001:
+		return hand
+	var full := hand.y.angle_to(d)
+	if full <= max_ang or full < 0.001:
+		return hand
+	var q := Quaternion(hand.y, d)
+	if q.get_angle() < 0.001:
+		return hand
+	return Basis(Quaternion(q.get_axis(), full - max_ang)) * hand
+
+
+static func _elbow(shoulder: Vector3, target: Vector3, bend: Vector3, upper_len: float, fore_len: float) -> Vector3:
 	var to_target := target - shoulder
-	var reach := upper_len + fore_len - 0.001
-	var dist := clampf(to_target.length(), 0.05, reach)
-	var dir := to_target / maxf(to_target.length(), 0.0001)
+	var dist := maxf(to_target.length(), 0.0001)
+	var dir := to_target / dist
 	var cos_a := clampf((dist * dist + upper_len * upper_len - fore_len * fore_len) / (2.0 * dist * upper_len), -1.0, 1.0)
 	var sin_a := sqrt(maxf(0.0, 1.0 - cos_a * cos_a))
-	var pole_flat := pole - dir * pole.dot(dir)
-	if pole_flat.length_squared() < 0.0001:
+	var pole_flat := bend - dir * bend.dot(dir)
+	if pole_flat.length_squared() < 0.000001:
 		pole_flat = dir.cross(Vector3.UP)
 	pole_flat = pole_flat.normalized()
 	return shoulder + dir * (upper_len * cos_a) + pole_flat * (upper_len * sin_a)
 
 
-static func _curl(skel: Skeleton3D, side: String, index_amt: float, amt: float) -> void:
-	skel.force_update_all_bone_transforms()
-	var wrist := skel.find_bone("wrist." + side)
-	if wrist < 0:
-		return
-	var wrist_g := skel.get_bone_global_pose(wrist)
-	for digit in ["index", "middle", "ring", "pinky"]:
-		var bend := index_amt if digit == "index" and side == "r" else amt
+static func _curl_fingers(skel: Skeleton3D, side: String, wrist_g: Transform3D, table: Dictionary) -> void:
+	for digit in ["index", "middle", "ring", "pinky", "thumb"]:
+		var amounts: Array = table.get(digit, [0.4, 0.4, 0.3])
 		var parent_g := wrist_g
-		for joint in [1, 2, 3]:
-			var falloff := 1.0 if joint == 1 else (0.85 if joint == 2 else 0.55)
-			var euler := Vector3(bend * falloff, 0.0, bend * falloff) if side == "l" else Vector3(0.0, 0.0, -bend * falloff)
-			parent_g = _bend_global(skel, "finger_%s%d.%s" % [digit, joint, side], parent_g, euler)
-	var thumb_g := wrist_g
-	var thumb_euler := Vector3(0.8, 0.0, 0.8) if side == "l" else Vector3(0.0, 0.0, -0.72)
-	thumb_g = _bend_global(skel, "finger_thumb1." + side, thumb_g, thumb_euler)
-	thumb_g = _bend_global(skel, "finger_thumb2." + side, thumb_g, thumb_euler * 0.7)
-	_bend_global(skel, "finger_thumb3." + side, thumb_g, thumb_euler * 0.45)
+		for joint in range(1, 4):
+			var amt: float = float(amounts[joint - 1]) if joint - 1 < amounts.size() else 0.4
+			# Negative rotation around local +X flexes toward the palm (-Z).
+			# Negative rotation about local +X flexes the finger toward the palm (-Z).
+			parent_g = _bend(skel, "finger_%s%d.%s" % [digit, joint, side], parent_g, -amt)
 
 
-static func _bend_global(skel: Skeleton3D, bone_name: String, parent_g: Transform3D, euler: Vector3) -> Transform3D:
+static func _bend(skel: Skeleton3D, bone_name: String, parent_g: Transform3D, radians: float) -> Transform3D:
 	var idx := skel.find_bone(bone_name)
 	if idx < 0:
 		return parent_g
 	var rest := skel.get_bone_rest(idx)
-	var local := Transform3D(Basis(rest.basis.get_rotation_quaternion() * Quaternion.from_euler(euler)), rest.origin)
+	# Rotate in the finger's own frame: local +X flexion toward the palm (-Z).
+	var local := Transform3D(rest.basis * Basis(Vector3.RIGHT, radians), rest.origin)
 	var global := parent_g * local
 	skel.set_bone_global_pose_override(idx, global, 1.0, true)
 	return global

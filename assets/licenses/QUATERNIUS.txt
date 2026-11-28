@@ -17,6 +17,8 @@ Also used, same CC0 dedication:
 - Universal Animation Library (locomotion and pistol clips; the free
   standard packs do not include rifle clips)
 
-First-person arms: WRAD ARMS by wriks, CC0
-https://wriks.itch.io/wrad-arms
+First-person viewmodel arms (fp_view_arms.glb) are an original rig
+built for this game: flannel sleeves, dark gloves, and articulated
+fingers. CC0. The older WRAD tube arms are unused.
+
 

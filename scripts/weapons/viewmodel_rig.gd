@@ -102,37 +102,39 @@ func _setup_poses() -> void:
 	# positive yaw brings it toward the centre without crossing the crosshair.
 	# Yaw ~60° lays the barrel across the lower right so the length reads on screen.
 	# Positive yaw swings the -Z muzzle toward screen centre. Receiver stays low-right.
+	# Hip: gun large in the lower right, barrel angled up toward centre.
+	# ADS ignores these and locks the sight to the camera axis.
 	_base_pos = {
-		GameState.WeaponId.PISTOL: Vector3(0.18, -0.16, -0.40),
-		GameState.WeaponId.MACHINE_PISTOL: Vector3(0.18, -0.16, -0.40),
-		GameState.WeaponId.RIFLE: Vector3(0.14, -0.20, -0.56),
-		GameState.WeaponId.SMG: Vector3(0.16, -0.18, -0.50),
-		GameState.WeaponId.SHOTGUN: Vector3(0.16, -0.22, -0.54),
-		GameState.WeaponId.SNIPER: Vector3(0.14, -0.20, -0.58),
-		GameState.WeaponId.LMG: Vector3(0.16, -0.22, -0.54),
-		GameState.WeaponId.BOW: Vector3(0.18, -0.16, -0.50),
-		GameState.WeaponId.CROSSBOW: Vector3(0.24, -0.18, -0.48),
-		GameState.WeaponId.KNIFE: Vector3(0.20, -0.16, -0.40),
-		GameState.WeaponId.FRAG: Vector3(0.18, -0.16, -0.40),
-		GameState.WeaponId.MOLOTOV: Vector3(0.18, -0.16, -0.42),
-		GameState.WeaponId.MACHETE: Vector3(0.22, -0.18, -0.44),
-		GameState.WeaponId.BAT: Vector3(0.22, -0.18, -0.46),
+		GameState.WeaponId.PISTOL: Vector3(0.16, -0.10, -0.32),
+		GameState.WeaponId.MACHINE_PISTOL: Vector3(0.16, -0.10, -0.34),
+		GameState.WeaponId.RIFLE: Vector3(0.22, -0.08, -0.36),
+		GameState.WeaponId.SMG: Vector3(0.18, -0.08, -0.36),
+		GameState.WeaponId.SHOTGUN: Vector3(0.22, -0.09, -0.38),
+		GameState.WeaponId.SNIPER: Vector3(0.22, -0.08, -0.40),
+		GameState.WeaponId.LMG: Vector3(0.24, -0.10, -0.38),
+		GameState.WeaponId.BOW: Vector3(0.10, -0.12, -0.42),
+		GameState.WeaponId.CROSSBOW: Vector3(0.18, -0.14, -0.40),
+		GameState.WeaponId.KNIFE: Vector3(0.18, -0.12, -0.34),
+		GameState.WeaponId.FRAG: Vector3(0.16, -0.12, -0.34),
+		GameState.WeaponId.MOLOTOV: Vector3(0.16, -0.12, -0.36),
+		GameState.WeaponId.MACHETE: Vector3(0.20, -0.14, -0.36),
+		GameState.WeaponId.BAT: Vector3(0.22, -0.14, -0.40),
 	}
 	_base_rot = {
-		GameState.WeaponId.PISTOL: Vector3(6.0, 40.0, 4.0),
-		GameState.WeaponId.MACHINE_PISTOL: Vector3(6.0, 40.0, 4.0),
-		GameState.WeaponId.RIFLE: Vector3(4.0, 44.0, 0.0),
-		GameState.WeaponId.SMG: Vector3(6.0, 46.0, 2.0),
-		GameState.WeaponId.SHOTGUN: Vector3(4.0, 42.0, 0.0),
-		GameState.WeaponId.SNIPER: Vector3(4.0, 40.0, 0.0),
-		GameState.WeaponId.LMG: Vector3(5.0, 44.0, 0.0),
-		GameState.WeaponId.BOW: Vector3(4.0, 28.0, 6.0),
-		GameState.WeaponId.CROSSBOW: Vector3(4.0, 40.0, 2.0),
-		GameState.WeaponId.KNIFE: Vector3(-8.0, 30.0, -8.0),
-		GameState.WeaponId.FRAG: Vector3(-4.0, 24.0, 6.0),
-		GameState.WeaponId.MOLOTOV: Vector3(-6.0, 22.0, 8.0),
-		GameState.WeaponId.MACHETE: Vector3(-10.0, 36.0, -6.0),
-		GameState.WeaponId.BAT: Vector3(-12.0, 28.0, -8.0),
+		GameState.WeaponId.PISTOL: Vector3(8.0, 18.0, 6.0),
+		GameState.WeaponId.MACHINE_PISTOL: Vector3(8.0, 22.0, 4.0),
+		GameState.WeaponId.RIFLE: Vector3(10.0, 50.0, -8.0),
+		GameState.WeaponId.SMG: Vector3(8.0, 46.0, -6.0),
+		GameState.WeaponId.SHOTGUN: Vector3(8.0, 48.0, -6.0),
+		GameState.WeaponId.SNIPER: Vector3(8.0, 46.0, -6.0),
+		GameState.WeaponId.LMG: Vector3(8.0, 48.0, -8.0),
+		GameState.WeaponId.BOW: Vector3(2.0, 10.0, 0.0),
+		GameState.WeaponId.CROSSBOW: Vector3(6.0, 36.0, 0.0),
+		GameState.WeaponId.KNIFE: Vector3(-6.0, 22.0, -12.0),
+		GameState.WeaponId.FRAG: Vector3(-8.0, 16.0, 10.0),
+		GameState.WeaponId.MOLOTOV: Vector3(-10.0, 14.0, 12.0),
+		GameState.WeaponId.MACHETE: Vector3(-8.0, 28.0, -10.0),
+		GameState.WeaponId.BAT: Vector3(-12.0, 22.0, -12.0),
 	}
 
 
@@ -237,15 +239,15 @@ func _cc0_file(id: GameState.WeaponId) -> String:
 func _cc0_fit(id: GameState.WeaponId) -> Dictionary:
 	## Fractions of the imported bounds. Muzzle is +X, up is +Y, stock is -X.
 	var pistol := {
-		"length": 0.30, "grip_x": 0.16, "grip_y": 0.24,
+		"length": 0.28, "grip_x": 0.16, "grip_y": 0.24,
 		"sight_x": 0.42, "sight_y": 0.78, "muzzle_y": 0.62,
 		"mag_x": 0.22, "support_x": 0.52, "support_y": 0.55,
 		"two_hand": true, "compact": true,
 	}
 	var rifle := {
-		"length": 0.68, "grip_x": 0.17, "grip_y": 0.62,
+		"length": 0.78, "grip_x": 0.17, "grip_y": 0.62,
 		"sight_x": 0.26, "sight_y": 0.78, "muzzle_y": 0.55,
-		"mag_x": 0.38, "support_x": 0.60, "support_y": 0.70,
+		"mag_x": 0.38, "support_x": 0.64, "support_y": 0.50,
 		"two_hand": true, "compact": false,
 	}
 	match id:
@@ -253,28 +255,28 @@ func _cc0_fit(id: GameState.WeaponId) -> Dictionary:
 			return pistol
 		GameState.WeaponId.SMG:
 			return {
-				"length": 0.52, "grip_x": 0.34, "grip_y": 0.66,
+				"length": 0.58, "grip_x": 0.34, "grip_y": 0.66,
 				"sight_x": 0.40, "sight_y": 0.76, "muzzle_y": 0.58,
 				"mag_x": 0.50, "support_x": 0.68, "support_y": 0.74,
 				"two_hand": true, "compact": true,
 			}
 		GameState.WeaponId.SHOTGUN:
 			return {
-				"length": 0.76, "grip_x": 0.38, "grip_y": 0.70,
+				"length": 0.86, "grip_x": 0.38, "grip_y": 0.70,
 				"sight_x": 0.46, "sight_y": 0.72, "muzzle_y": 0.55,
-				"mag_x": 0.40, "support_x": 0.68, "support_y": 0.58,
+				"mag_x": 0.40, "support_x": 0.64, "support_y": 0.40,
 				"two_hand": true, "compact": false,
 			}
 		GameState.WeaponId.SNIPER, GameState.WeaponId.SILENCED_SNIPER:
 			return {
-				"length": 0.80, "grip_x": 0.24, "grip_y": 0.58,
+				"length": 0.92, "grip_x": 0.24, "grip_y": 0.58,
 				"sight_x": 0.40, "sight_y": 0.70, "muzzle_y": 0.52,
 				"mag_x": 0.36, "support_x": 0.55, "support_y": 0.66,
 				"two_hand": true, "compact": false,
 			}
 		GameState.WeaponId.LMG, GameState.WeaponId.FLAMETHROWER:
 			return {
-				"length": 0.76, "grip_x": 0.32, "grip_y": 0.60,
+				"length": 0.88, "grip_x": 0.32, "grip_y": 0.60,
 				"sight_x": 0.42, "sight_y": 0.72, "muzzle_y": 0.52,
 				"mag_x": 0.47, "support_x": 0.62, "support_y": 0.66,
 				"two_hand": true, "compact": false,
@@ -357,7 +359,11 @@ func _build_cc0_firearm(slot: Node3D, id: GameState.WeaponId, mods: Dictionary) 
 		charge = hold + Vector3(0.0, length * 0.06, length * 0.04)
 	if id == GameState.WeaponId.SHOTGUN:
 		charge = mag_local + Vector3(0.02, 0.03, 0.02)
-	_mount_arms(root, hold, support, _arm_style(id), mag_local, charge)
+	var style := _arm_style(id)
+	# A pistol is a two-hand grip on the handle, not a hand parked on the slide.
+	if style == "pistol":
+		support = hold + Vector3(-0.006, -0.010, -0.014)
+	_mount_arms(root, hold, support, style, mag_local, charge)
 	var flash := _make_muzzle_flash(0.05 if String(mods.get("muzzle", "none")) == "suppressor" else 0.08, Color(1.0, 0.85, 0.45, 0.88))
 	flash.position = Vector3(muzzle_local.x, muzzle_local.y, muzzle_z - 0.02)
 	root.add_child(flash)
@@ -1625,7 +1631,10 @@ func _solve_view_arms(ads: float) -> void:
 	var left_point: Vector3 = _left_local if _left_override else support
 	var left_local := left_point + FpArms.left_offset(style)
 	var cam := get_parent() as Node3D
-	FpArms.solve(skel, root, cam if cam != null else self, right_local, left_local, ads, style)
+	var left_pose := ""
+	if _left_override and _reload_t > 0.0:
+		left_pose = _reload_kind
+	FpArms.solve(skel, root, cam if cam != null else self, right_local, left_local, ads, style, left_pose)
 
 
 func _update_optic_occlusion(slot: Node3D, ads: float) -> void:
