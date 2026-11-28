@@ -320,7 +320,15 @@ func _build_cc0_firearm(slot: Node3D, id: GameState.WeaponId, mods: Dictionary) 
 	var support: Vector3 = gun.transform * _aabb_point(bounds, fit["support_x"], support_y)
 	var optic := String(mods.get("optic", "iron"))
 	var compact: bool = fit["compact"]
-	_sight_local[id] = _attach_optic(root, sight_local, optic, compact, optic != "iron")
+	var gun_box: AABB = gun.transform * bounds
+	# Top of the mesh, at the rear-sight station. The whole gun then hangs
+	# below the crosshair instead of the receiver filling the sight picture.
+	var sight_on_bore: Vector3 = gun.transform * _aabb_point(bounds, fit["sight_x"], fit["sight_y"])
+	# The centerline top, not the loose AABB, so a shotgun barrel meets the
+	# crosshair instead of sitting under an empty bounding box.
+	var rear_top := Vector3(0.0, _bore_top(gun), sight_on_bore.z)
+	var behind := _bore_back(gun) - rear_top.z
+	_sight_local[id] = _attach_optic(root, sight_local, optic, compact, optic != "iron", rear_top, behind, gun_box.size.y)
 	var muzzle_z: float = _attach_muzzle(root, muzzle_local, String(mods.get("muzzle", "none")), 0.014 if compact else 0.018, 0.16 if compact else 0.2)
 	_attach_underbarrel(root, support + Vector3(0, -0.04, 0), String(mods.get("underbarrel", "none")), compact)
 	var mag := Node3D.new()
@@ -403,6 +411,42 @@ func _strip_builtin_mag(gun: Node3D, fit: Dictionary) -> void:
 			(mi as MeshInstance3D).mesh = built
 
 
+func _bore_extent(gun: Node3D) -> Vector2:
+	## x = highest point on the bore, y = furthest point toward the camera.
+	var top := -10.0
+	var back := -10.0
+	var found := false
+	var gun_inv := gun.global_transform.affine_inverse()
+	for n in gun.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var to_model := gun.transform * (gun_inv * mi.global_transform)
+		for s in mi.mesh.get_surface_count():
+			var arrays: Array = mi.mesh.surface_get_arrays(s)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			for v in verts:
+				var p: Vector3 = to_model * v
+				if absf(p.x) > 0.03:
+					continue
+				found = true
+				if p.y > top:
+					top = p.y
+				if p.z > back:
+					back = p.z
+	if not found:
+		return Vector2(gun.position.y, gun.position.z)
+	return Vector2(top, back)
+
+
+func _bore_top(gun: Node3D) -> float:
+	return _bore_extent(gun).x
+
+
+func _bore_back(gun: Node3D) -> float:
+	return _bore_extent(gun).y
+
+
 func _aabb_point(bounds: AABB, along_x: float, up_y: float) -> Vector3:
 	return bounds.position + Vector3(bounds.size.x * along_x, bounds.size.y * up_y, bounds.size.z * 0.5)
 
@@ -472,6 +516,8 @@ func _arm_style(id: GameState.WeaponId) -> String:
 	match id:
 		GameState.WeaponId.PISTOL, GameState.WeaponId.MACHINE_PISTOL, GameState.WeaponId.TRANQ_PISTOL:
 			return "pistol"
+		GameState.WeaponId.SHOTGUN:
+			return "shotgun"
 		GameState.WeaponId.BOW, GameState.WeaponId.HUNTER_BOW:
 			return "bow"
 		GameState.WeaponId.KNIFE, GameState.WeaponId.MACHETE:
@@ -891,7 +937,7 @@ func _glass_disc(radius: float, depth: float = 0.004) -> MeshInstance3D:
 	return disc
 
 
-func _attach_optic(root: Node3D, pos: Vector3, optic: String, compact: bool, build_iron: bool = true) -> Vector3:
+func _attach_optic(root: Node3D, pos: Vector3, optic: String, compact: bool, build_iron: bool = true, iron_top: Vector3 = Vector3(INF, INF, INF), stock_behind: float = 0.0, gun_height: float = 0.2) -> Vector3:
 	## Builds optic/iron sights and returns the local SightPoint used for ADS alignment.
 	## Critical: never put a solid mesh on the eye line — that rendered as a black wall on ADS
 	## under GL Compatibility (opaque cylinder filled the FOV).
@@ -967,6 +1013,25 @@ func _attach_optic(root: Node3D, pos: Vector3, optic: String, compact: bool, bui
 	marker.name = "SightPoint"
 	marker.position = sight
 	root.add_child(marker)
+	# Eye point. -Z is the barrel (ModelRoot muzzle), +Y is up, zero roll.
+	var anchor_pos := sight
+	# The butt stays in front of the camera, and a tall receiver is pushed
+	# out so it sits in the lower center instead of filling the sight picture.
+	var eye := stock_behind + maxf(0.22, gun_height * 0.95)
+	if optic == "red_dot" or optic == "holo":
+		eye = maxf(eye, 0.28)
+	elif optic == "scope":
+		eye = maxf(eye, 0.36)
+	elif iron_top.x < 1.0e8:
+		anchor_pos = iron_top
+	elif build_iron:
+		var s := 0.78 if compact else 1.0
+		anchor_pos = pos + Vector3(0.0, 0.022 * s, 0.045 * s)
+	var anchor := Marker3D.new()
+	anchor.name = "ads_anchor"
+	anchor.position = anchor_pos
+	anchor.set_meta("eye_distance", eye)
+	root.add_child(anchor)
 	return sight
 
 
@@ -1605,42 +1670,30 @@ func _ads_pose_for(wid: GameState.WeaponId, _base_p: Vector3, _base_r: Vector3) 
 				"rot": Vector3(0.0, 0.0, 0.0),
 			}
 		_:
-			var sight: Vector3 = _sight_local.get(wid, Vector3(0.0, 0.06, 0.02))
-			# Per-weapon hold distance — far enough to avoid clipping hands/receiver
-			# Closer than the hip hold so the grip sits near the bottom edge
-			# while the sight stays on the crosshair.
-			var hold_z := 0.42
-			# Positive yaw swings the muzzle left so the right side of the
-			# receiver and the handguard read, instead of a rear-on stick.
-			# Negative pitch drops the barrel so the hands sit low in the frame.
-			var yaw_trim := 14.0
-			var pitch_trim := -18.0
-			match wid:
-				GameState.WeaponId.PISTOL, GameState.WeaponId.MACHINE_PISTOL, GameState.WeaponId.TRANQ_PISTOL:
-					hold_z = 0.34
-					yaw_trim = 12.0
-					pitch_trim = -6.0
-				GameState.WeaponId.SMG:
-					hold_z = 0.40
-					yaw_trim = 15.0
-					pitch_trim = -10.0
-				GameState.WeaponId.SHOTGUN, GameState.WeaponId.LMG:
-					hold_z = 0.46
-					yaw_trim = 14.0
-					pitch_trim = -8.0
-				GameState.WeaponId.SNIPER, GameState.WeaponId.SILENCED_SNIPER:
-					hold_z = 0.50
-					yaw_trim = 6.0
-					pitch_trim = -4.0
-				GameState.WeaponId.CROSSBOW:
-					hold_z = 0.44
-					yaw_trim = 8.0
-					pitch_trim = -6.0
-			var turned := Basis.from_euler(Vector3(deg_to_rad(pitch_trim), deg_to_rad(yaw_trim), 0.0)) * sight
-			return {
-				"pos": Vector3(-turned.x, -turned.y, -hold_z - turned.z),
-				"rot": Vector3(pitch_trim, yaw_trim, 0.0),
-			}
+			return _ads_anchor_pose(wid)
+
+
+func _ads_anchor_pose(wid: GameState.WeaponId) -> Dictionary:
+	## Put ads_anchor on the camera axis, barrel straight at the crosshair.
+	## Zero yaw and zero roll. The sight is the only thing on the crosshair;
+	## the receiver hangs below it.
+	var eye := 0.16
+	var local := Transform3D(Basis.IDENTITY, Vector3(0.0, 0.05, 0.02))
+	var slot: Node3D = _slots.get(wid)
+	if is_instance_valid(slot):
+		var root := slot.get_node_or_null("ModelRoot") as Node3D
+		if root:
+			var anchor := root.get_node_or_null("ads_anchor") as Marker3D
+			if anchor:
+				local = root.transform * anchor.transform
+				eye = float(anchor.get_meta("eye_distance", eye))
+	var slot_basis := local.basis.inverse()
+	var slot_origin := Vector3(0.0, 0.0, -eye) - slot_basis * local.origin
+	var euler := slot_basis.get_euler()
+	return {
+		"pos": slot_origin,
+		"rot": Vector3(rad_to_deg(euler.x), rad_to_deg(euler.y), rad_to_deg(euler.z)),
+	}
 
 
 func _ensure_throw_arc() -> void:

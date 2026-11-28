@@ -5,8 +5,10 @@ extends RefCounted
 
 
 const ARMS_SCENE := preload("res://assets/weapons/cc0/fps_arms.glb")
-## One body for every gun. Matches the hip scale Hayden kept.
-const BODY_SCALE := 0.085
+## 1.45x the previous body. The forearm then reads about one and a half
+## magazine-widths at the wrist, and the hand matches the pistol grip.
+const BODY_SCALE := 0.123
+const WRIST_BEND_MAX := 0.95
 
 # Camera space: +X right, +Y up, -Z forward.
 # Hip right sits lower and less wide so the forearm rises at about 45 degrees
@@ -16,8 +18,8 @@ const SHOULDER_R := Vector3(0.50, -0.62, -0.34)
 const SHOULDER_L := Vector3(-0.36, -0.46, -0.46)
 # ADS drops the shoulders and pulls them back so the forearms fall below
 # the frame and only the wrists stay in view.
-const SHOULDER_R_ADS := Vector3(0.20, -0.72, -0.14)
-const SHOULDER_L_ADS := Vector3(-0.16, -0.68, -0.18)
+const SHOULDER_R_ADS := Vector3(0.05, -0.90, -0.02)
+const SHOULDER_L_ADS := Vector3(-0.04, -0.86, -0.02)
 
 
 static func attach(host: Node3D) -> Skeleton3D:
@@ -56,8 +58,12 @@ static func solve(skel: Skeleton3D, gun: Node3D, camera: Node3D, right_local: Ve
 	var to_gun := gun.global_transform.affine_inverse()
 	var sh_r := (to_gun * (camera.global_transform * SHOULDER_R.lerp(SHOULDER_R_ADS, u))) / BODY_SCALE
 	var sh_l := (to_gun * (camera.global_transform * SHOULDER_L.lerp(SHOULDER_L_ADS, u))) / BODY_SCALE
-	var wr_r := right_local / BODY_SCALE
-	var wr_l := left_local / BODY_SCALE
+	# While aiming, the hands drop under the gun so the forearms leave through
+	# the bottom of the frame. A thin barrel (shotgun) needs a bigger drop
+	# or the sleeves sit on the crosshair.
+	var drop := 0.16 if style == "shotgun" else 0.06
+	var wr_r := (right_local + Vector3(0.0, -drop * 0.45, 0.0) * u) / BODY_SCALE
+	var wr_l := (left_local + Vector3(0.0, -drop, 0.04) * u) / BODY_SCALE
 	var pole_basis := gun.global_transform.basis.orthonormalized().inverse() * camera.global_transform.basis
 	# Right pole is mostly downward, with only a little outward bias,
 	# so the elbow tucks instead of flaring into a chicken wing.
@@ -85,9 +91,9 @@ static func right_offset(style: String) -> Vector3:
 		return Vector3(0.02, 0.0, 0.03)
 	if style == "pistol":
 		return Vector3(0.03, -0.02, 0.02)
-	# Right side of the handle, low, and a little toward the trigger
-	# so the fingers close on the grip instead of sitting behind it.
-	return Vector3(0.04, -0.055, -0.015)
+	# Bigger hand: sit the wrist just outside the handle so the palm, not the
+	# wrist bone, lands on the grip.
+	return Vector3(0.055, -0.048, 0.0)
 
 
 static func left_offset(style: String) -> Vector3:
@@ -97,7 +103,7 @@ static func left_offset(style: String) -> Vector3:
 		return Vector3(-0.015, 0.0, 0.03)
 	if style == "melee" or style == "bat":
 		return Vector3(0.015, 0.0, 0.03)
-	return Vector3(0.0, -0.018, 0.01)
+	return Vector3(-0.01, -0.012, 0.02)
 
 
 static func _right_fingers(style: String) -> Vector3:
@@ -144,12 +150,34 @@ static func _pose_arm(skel: Skeleton3D, side: String, shoulder: Vector3, wrist: 
 		clav_len = skel.get_bone_global_rest(shoulder_b).origin.distance_to(skel.get_bone_global_rest(upper).origin)
 	# Clamp to the real bone length. The elbow bends; the arm does not stretch.
 	var elbow := _elbow(shoulder, wrist, pole, upper_len, fore_len)
+	var upper_dir := elbow - shoulder
+	var fore_dir := wrist - elbow
 	if shoulder_b >= 0:
-		var clav := shoulder - (elbow - shoulder).normalized() * clav_len
-		skel.set_bone_global_pose_override(shoulder_b, Transform3D(_look_y(shoulder - clav, pole), clav), 1.0, true)
-	skel.set_bone_global_pose_override(upper, Transform3D(_look_y(elbow - shoulder, pole), shoulder), 1.0, true)
-	skel.set_bone_global_pose_override(fore, Transform3D(_look_y(wrist - elbow, pole), elbow), 1.0, true)
-	var hand := _hand_basis(skel, wrist_b, side, finger_dir, palm_dir)
+		var clav := shoulder - upper_dir.normalized() * clav_len
+		_pose_bone(skel, shoulder_b, clav, shoulder - clav, pole, 0.0)
+	_pose_bone(skel, upper, shoulder, upper_dir, pole, 0.0)
+	# Forearm stays in the same bend plane as the upper arm, so the tartan
+	# runs straight. Wrist roll is split onto the two twist bones.
+	var fore_basis := _posed_basis(skel.get_bone_global_rest(fore).basis, fore_dir, pole, 0.0)
+	var hand := _limit_bend(_hand_basis(skel, wrist_b, side, finger_dir, palm_dir), fore_dir, WRIST_BEND_MAX)
+	# Most of the roll lives in the forearm basis, so the wrist joint only
+	# keeps a short bend. The last part is split across the two twist bones.
+	var bone_dir := fore_dir.normalized()
+	var roll := _signed_angle(fore_basis.x, hand.x, bone_dir)
+	var carry := clampf(roll, -0.45, 0.45)
+	var shared := roll - carry
+	fore_basis = Basis(Quaternion(bone_dir, shared)) * fore_basis
+	skel.set_bone_global_pose_override(fore, Transform3D(fore_basis, elbow), 1.0, true)
+	# The big roll is already in the forearm. Only the last short part is
+	# spread down the sleeve, so the wrist joint is not doing all of it.
+	var twist0 := skel.find_bone("forearm.Twist0." + side)
+	var twist1 := skel.find_bone("forearm.Twist1." + side)
+	if twist0 >= 0:
+		var b0 := Basis(Quaternion(bone_dir, carry * 0.25)) * fore_basis
+		skel.set_bone_global_pose_override(twist0, Transform3D(b0, elbow), 1.0, true)
+	if twist1 >= 0:
+		var b1 := Basis(Quaternion(bone_dir, carry * 0.55)) * fore_basis
+		skel.set_bone_global_pose_override(twist1, Transform3D(b1, elbow.lerp(wrist, 0.5)), 1.0, true)
 	skel.set_bone_global_pose_override(wrist_b, Transform3D(hand, wrist), 1.0, true)
 
 
@@ -182,6 +210,75 @@ static func _hand_basis(skel: Skeleton3D, wrist_b: int, side: String, finger_dir
 	var wy := wz.cross(wx).normalized()
 	wx = wy.cross(wz).normalized()
 	return Basis(wx, wy, wz) * local_b.inverse()
+
+
+static func _pose_bone(skel: Skeleton3D, idx: int, origin: Vector3, dir: Vector3, pole: Vector3, roll: float) -> void:
+	if idx < 0:
+		return
+	var basis := _posed_basis(skel.get_bone_global_rest(idx).basis, dir, pole, roll)
+	skel.set_bone_global_pose_override(idx, Transform3D(basis, origin), 1.0, true)
+
+
+static func _posed_basis(rest_basis: Basis, dir: Vector3, pole: Vector3, roll: float) -> Basis:
+	var swung := _swing(rest_basis, dir)
+	var aligned := _align_pole(swung, dir, pole)
+	if absf(roll) < 0.0001:
+		return aligned
+	return Basis(Quaternion(dir.normalized(), roll)) * aligned
+
+
+static func _swing(rest_basis: Basis, dir: Vector3) -> Basis:
+	var rest_y := rest_basis.y
+	if rest_y.length_squared() < 0.0001:
+		rest_y = Vector3.UP
+	rest_y = rest_y.normalized()
+	var d := dir.normalized()
+	var c := clampf(rest_y.dot(d), -1.0, 1.0)
+	if c > 0.9999:
+		return rest_basis
+	if c < -0.9999:
+		var axis := rest_y.cross(Vector3.FORWARD)
+		if axis.length_squared() < 0.0001:
+			axis = Vector3.RIGHT
+		return Basis(Quaternion(axis.normalized(), PI)) * rest_basis
+	return Basis(Quaternion(rest_y, d)) * rest_basis
+
+
+static func _align_pole(basis: Basis, dir: Vector3, pole: Vector3) -> Basis:
+	var d := dir.normalized()
+	var want := pole - d * pole.dot(d)
+	if want.length_squared() < 0.0001:
+		return basis
+	want = want.normalized()
+	# Z, not X: the sleeve's outer face stays toward the camera when the
+	# pole (down) is the bone's Z. Aligning X rolled the tartan inside out.
+	var have := basis.z - d * basis.z.dot(d)
+	if have.length_squared() < 0.0001:
+		return basis
+	have = have.normalized()
+	var ang := atan2(d.dot(have.cross(want)), have.dot(want))
+	return Basis(Quaternion(d, ang)) * basis
+
+
+static func _signed_angle(a: Vector3, b: Vector3, axis: Vector3) -> float:
+	var aa := a - axis * a.dot(axis)
+	var bb := b - axis * b.dot(axis)
+	if aa.length_squared() < 0.0001 or bb.length_squared() < 0.0001:
+		return 0.0
+	aa = aa.normalized()
+	bb = bb.normalized()
+	return atan2(axis.dot(aa.cross(bb)), aa.dot(bb))
+
+
+static func _limit_bend(hand: Basis, fore_dir: Vector3, max_ang: float) -> Basis:
+	var d := fore_dir.normalized()
+	var full := hand.y.angle_to(d)
+	if full <= max_ang or full < 0.0001:
+		return hand
+	var q := Quaternion(hand.y, d)
+	if q.get_angle() < 0.0001:
+		return hand
+	return Basis(Quaternion(q.get_axis(), full - max_ang)) * hand
 
 
 static func _look_y(dir: Vector3, pole: Vector3) -> Basis:

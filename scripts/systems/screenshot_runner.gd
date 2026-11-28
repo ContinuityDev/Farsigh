@@ -782,6 +782,13 @@ func _arms_show(wm, vm, cam: Camera3D, spec: Dictionary, ads: bool) -> void:
 	await get_tree().create_timer(0.35).timeout
 	if is_instance_valid(vm) and vm.has_method("snap_presentation"):
 		vm.snap_presentation(ads)
+	# Fully aimed scoped weapons use the full-screen overlay and hide the gun.
+	var scoped := ads and str(spec.get("optic", "iron")) == "scope"
+	if is_instance_valid(vm):
+		vm.visible = not scoped
+	var hud := get_tree().current_scene.get_node_or_null("HUD")
+	if is_instance_valid(hud) and hud.has_method("set_scope_overlay"):
+		hud.set_scope_overlay(scoped)
 
 
 func _web_arms_view() -> void:
