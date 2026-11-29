@@ -664,6 +664,11 @@ func _snap_arms() -> void:
 	if is_instance_valid(hud_now) and hud_now.has_method("set_click_to_capture_hint"):
 		hud_now.set_click_to_capture_hint(false)
 	if OS.get_environment("ARMS_QUICK") == "1":
+		if is_instance_valid(vm):
+			vm.visible = false
+		await _snap("q_gate")
+		if is_instance_valid(vm):
+			vm.visible = true
 		await _arms_show(wm, vm, cam, guns[0], false)
 		await _snap("q_rifle_hip")
 		await _arms_show(wm, vm, cam, guns[0], true)
@@ -675,18 +680,16 @@ func _snap_arms() -> void:
 		await _snap("q_rifle_tac")
 		await _arms_show(wm, vm, cam, guns[2], false)
 		await _snap("q_shotgun_hip")
-		if is_instance_valid(vm) and vm.has_method("scrub_reload"):
-			vm.scrub_reload(0.40, "shell", true)
-		await get_tree().process_frame
-		await _snap("q_shotgun_shell")
+		await _arms_show(wm, vm, cam, guns[2], true)
+		await _snap("q_shotgun_ads")
 		await _arms_show(wm, vm, cam, guns[1], false)
 		await _snap("q_smg_hip")
+		await _arms_show(wm, vm, cam, guns[1], true)
+		await _snap("q_smg_ads")
 		await _arms_show(wm, vm, cam, guns[4], false)
 		await _snap("q_pistol_hip")
-		await _arms_show(wm, vm, cam, guns[3], false)
-		await _snap("q_sniper_hip")
-		await _arms_show(wm, vm, cam, guns[5], false)
-		await _snap("q_lmg_hip")
+		await _arms_show(wm, vm, cam, guns[4], true)
+		await _snap("q_pistol_ads")
 		print("ARMS_QUICK complete")
 		get_tree().quit()
 		return
@@ -876,6 +879,15 @@ func _web_arms_view() -> void:
 func _apply_web_cmd(wm, vm, cam: Camera3D, cmd: String) -> void:
 	var parts := cmd.split(",")
 	var gun := parts[0] if parts.size() > 0 else "rifle"
+	if gun == "gate":
+		if is_instance_valid(vm):
+			vm.visible = false
+		if cam:
+			cam.fov = 70.0
+		await get_tree().process_frame
+		await get_tree().process_frame
+		print("WEB_ARMS pose gate")
+		return
 	var ads := parts.size() > 1 and parts[1] == "1"
 	var reload_p := float(parts[2]) if parts.size() > 2 else -1.0
 	var empty := parts.size() > 3 and parts[3] == "1"

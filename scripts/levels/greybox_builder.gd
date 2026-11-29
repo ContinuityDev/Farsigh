@@ -91,6 +91,7 @@ func _load_compound_scene(outpost_id: String) -> bool:
 	inst.name = "Compound"
 	add_child(inst)
 	DropIn.apply(inst)
+	_paint_concrete_barriers(inst)
 	if GraphicsQuality:
 		GraphicsQuality.refresh_group_materials()
 	print("COMPOUND_SCENE ", path)
@@ -110,6 +111,8 @@ func _try_place(scene_path: String, pos: Vector3, rot_y: float = 0.0, scl: Vecto
 	inst.rotation_degrees.y = rot_y
 	inst.scale = scl
 	add_child(inst)
+	if scene_path.ends_with("jersey_barrier.tscn"):
+		_paint_concrete_barriers(inst)
 	return true
 
 
@@ -183,6 +186,9 @@ func build_outpost_async(outpost_id: String, on_stage: Callable = Callable()) ->
 
 ## Merge static MeshInstance3D children (skip doors) into one ArrayMesh per material.
 func _consolidate_static_meshes() -> void:
+	# The Kenney wall the barrier prefab instances samples an orange swatch.
+	# Paint before the bake so the merged mesh keeps the concrete colour.
+	_paint_concrete_barriers(self)
 	var by_mat: Dictionary = {}  # Material -> Array[{mesh, xf}]
 	var to_free: Array[Node] = []
 	_collect_bakeable_meshes(self, Transform3D.IDENTITY, by_mat, to_free)
@@ -1309,6 +1315,29 @@ func _watchtower_at(c: Vector3) -> void:
 	_box(c + Vector3(0.34, 1.7, 2.15), Vector3(0.08, 3.4, 0.08), steel, false)
 	for i in range(6):
 		_box(c + Vector3(0, 0.35 + i * 0.52, 2.15), Vector3(0.72, 0.10, 0.14), steel, true)
+
+
+func _paint_concrete_barriers(node: Node) -> void:
+	## Jersey barriers ship as a Kenney wall whose UVs land on the orange row
+	## of the city-kit atlas. The prefab override covers the editor; this pass
+	## covers the imported mesh the web bake actually merges.
+	var path := str(node.scene_file_path)
+	if path.ends_with("jersey_barrier.tscn") or path.ends_with("wall-low.glb"):
+		var mat := _concrete_barrier_material()
+		if node is MeshInstance3D:
+			(node as MeshInstance3D).material_override = mat
+		for mi in node.find_children("*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).material_override = mat
+	for c in node.get_children():
+		_paint_concrete_barriers(c)
+
+
+func _concrete_barrier_material() -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.78, 0.77, 0.74)
+	mat.roughness = 0.92
+	mat.metallic = 0.0
+	return mat
 
 
 func _jersey_barrier(pos: Vector3, rot_y_deg: float) -> void:

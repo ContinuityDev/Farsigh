@@ -1,14 +1,19 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="PackedScene" path="res://assets/kenney/wall-low.glb" id="1_x82uv"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_1nr7q"]
 size = Vector3(2.2, 1.1, 0.65)
 
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_concrete"]
+albedo_color = Color(0.8, 0.79, 0.75, 1)
+roughness = 0.92
+
 [node name="JerseyBarrier" type="Node3D"]
 
-[node name="wall-low2" type="Node3D" parent="." instance=ExtResource("1_x82uv")]
+[node name="wall-low2" parent="." instance=ExtResource("1_x82uv")]
 transform = Transform3D(1.25, 0, 0, 0, 1.1, 0, 0, 0, 1.25, 0, 0, 0)
+material_override = SubResource("StandardMaterial3D_concrete")
 
 [node name="@StaticBody3D@132" type="StaticBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.55, 0)
