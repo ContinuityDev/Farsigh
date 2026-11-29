@@ -17,10 +17,13 @@ const WRIST_BEND_MAX := 2.2
 # Camera space: +X right, +Y up, -Z forward. Shoulders sit well below the
 # frame, almost under the hands, so the forearm leaves through the bottom
 # edge and only the glove around the grip stays in view.
-const SHOULDER_R := Vector3(0.12, -0.82, -0.16)
-const SHOULDER_L := Vector3(-0.08, -0.84, -0.16)
-const SHOULDER_R_ADS := Vector3(0.14, -0.88, -0.10)
-const SHOULDER_L_ADS := Vector3(-0.12, -0.88, -0.10)
+# Right shoulder stays past the bottom-right corner so the firing hand
+# never enters. The left shoulder is under the support hand, so only the
+# glove and a short cuff show.
+const SHOULDER_R := Vector3(0.42, -0.92, -0.08)
+const SHOULDER_L := Vector3(0.12, -0.82, -0.30)
+const SHOULDER_R_ADS := Vector3(0.48, -0.98, -0.06)
+const SHOULDER_L_ADS := Vector3(0.00, -0.78, -0.16)
 
 # Bend the elbow down. A little lateral bias tucks it instead of locking the arm straight.
 const BEND_R := Vector3(0.18, -1.0, 0.05)
@@ -68,22 +71,38 @@ static func solve(skel: Skeleton3D, gun: Node3D, camera: Node3D, right_local: Ve
 	var hip_l := _hip_shoulder("l", style)
 	var sh_r := _to_skel(to_gun, camera, hip_r.lerp(SHOULDER_R_ADS, u))
 	var sh_l := _to_skel(to_gun, camera, hip_l.lerp(SHOULDER_L_ADS, u))
+	var reloading := left_pose != ""
+	# A reload brings the forearms up into frame. The hip shoulders sit so far
+	# below the gun that the wrist clamp drags the hand off the magazine.
+	if reloading:
+		if style == "pistol":
+			sh_r = _to_skel(to_gun, camera, Vector3(0.08, -0.40, -0.22))
+			sh_l = _to_skel(to_gun, camera, Vector3(-0.08, -0.38, -0.22))
+		elif style != "bow" and style != "knife" and style != "melee" and style != "bat" and style != "throw":
+			sh_r = _to_skel(to_gun, camera, Vector3(0.16, -0.46, -0.24))
+			sh_l = _to_skel(to_gun, camera, Vector3(-0.04, -0.40, -0.26))
 	var wr_r := _clamp_reach(skel, "r", sh_r, right_local / BODY_SCALE)
 	var wr_l := _clamp_reach(skel, "l", sh_l, left_local / BODY_SCALE)
-	# The wrist sits on the grip. At hip the grip is on the bottom edge, so the
-	# hands drop with it: long guns keep only a sliver of glove in frame, and
-	# the support hand stays below the frame until a reload brings it up.
-	var drop_r := 0.012
-	var drop_l := 0.010
+	# Long guns: the firing hand is cropped off the bottom-right. The support
+	# hand stays on the handguard. A reload brings both wrists back onto the gun.
+	var nudge_r := Vector3(0.004, -0.012, 0.006)
+	var nudge_l := Vector3(0.000, -0.008, 0.004)
 	if style == "pistol":
-		# Fist at the bottom edge. The forearm stays below the frame.
-		drop_r = 0.015 if u > 0.45 else 0.090
-		drop_l = 0.160
+		nudge_r = Vector3(0.000, -0.006, 0.004)
+		nudge_l = Vector3(0.004, -0.004, 0.000)
 	elif style != "bow" and style != "knife" and style != "melee" and style != "bat" and style != "throw":
-		drop_r = 0.010 if u > 0.45 else 0.052
-		drop_l = 0.020 if (u > 0.45 or left_pose != "") else 0.110
-	wr_r = _clamp_reach(skel, "r", sh_r, wr_r + _cam_nudge(gun, camera, Vector3(0.004, -drop_r, 0.006)))
-	wr_l = _clamp_reach(skel, "l", sh_l, wr_l + _cam_nudge(gun, camera, Vector3(0.000, -drop_l, 0.004)))
+		if reloading:
+			# Both hands come back onto the gun and toward the camera.
+			nudge_r = Vector3(-0.04, 0.05, 0.04)
+			nudge_l = Vector3(0.00, 0.04, 0.07)
+		elif u > 0.45:
+			nudge_r = Vector3(0.10, -0.14, 0.000)
+			nudge_l = Vector3(0.006, -0.018, 0.016)
+		else:
+			nudge_r = Vector3(0.12, -0.16, 0.020)
+			nudge_l = Vector3(0.008, -0.022, 0.018)
+	wr_r = _clamp_reach(skel, "r", sh_r, wr_r + _cam_nudge(gun, camera, nudge_r))
+	wr_l = _clamp_reach(skel, "l", sh_l, wr_l + _cam_nudge(gun, camera, nudge_l))
 	if style == "throw" or style == "knife" or style == "melee":
 		wr_l = _clamp_reach(skel, "l", sh_l, _to_skel(to_gun, camera, Vector3(-0.16, -0.62, -0.30)))
 	var pole_basis := gun.global_transform.basis.orthonormalized().inverse() * camera.global_transform.basis
@@ -100,15 +119,19 @@ static func solve(skel: Skeleton3D, gun: Node3D, camera: Node3D, right_local: Ve
 	var palm_r := _right_palm(style)
 	var finger_l := _left_finger(style, left_pose)
 	var palm_l := _left_palm(style, left_pose)
-	_pose_arm(skel, "r", sh_r, wr_r, finger_r, palm_r, bend_r, dorsal_r, right_curl)
-	_pose_arm(skel, "l", sh_l, wr_l, finger_l, palm_l, bend_l, dorsal_l, left_curl)
+	var roll_l := 0.0
+	if not reloading and style != "pistol" and style != "bow" and style != "bat" and style != "knife" and style != "melee" and style != "throw":
+		# Lay the support thumb along the barrel instead of straight up.
+		roll_l = 1.15
+	_pose_arm(skel, "r", sh_r, wr_r, finger_r, palm_r, bend_r, dorsal_r, right_curl, 0.0)
+	_pose_arm(skel, "l", sh_l, wr_l, finger_l, palm_l, bend_l, dorsal_l, left_curl, roll_l)
 	skel.force_update_all_bone_transforms()
 
 
 static func right_offset(style: String) -> Vector3:
 	match style:
 		"pistol":
-			return Vector3(0.020, -0.004, 0.012)
+			return Vector3(0.006, -0.020, 0.004)
 		"bow":
 			return Vector3(0.016, -0.028, 0.006)
 		"knife", "melee", "bat":
@@ -124,7 +147,8 @@ static func right_offset(style: String) -> Vector3:
 static func left_offset(style: String) -> Vector3:
 	match style:
 		"pistol":
-			return Vector3(-0.006, -0.018, 0.008)
+			# Stacked on the firing hand so the two gloves read as one fist.
+			return Vector3(-0.008, -0.018, 0.010)
 		"bow":
 			return Vector3(0.000, -0.006, 0.012)
 		"bat":
@@ -132,15 +156,15 @@ static func left_offset(style: String) -> Vector3:
 		"knife", "melee", "throw":
 			return Vector3.ZERO
 		_:
-			# Under the handguard: palm faces up, fingers reach forward.
-			return Vector3(0.000, -0.010, 0.008)
+			# Under the handguard, a little toward the camera so the glove shows below the barrel.
+			return Vector3(0.016, -0.030, 0.012)
 
 
 static func _hip_shoulder(side: String, style: String) -> Vector3:
 	# Pistol hip shows one fist at the bottom edge. The shoulder still stays
 	# below the frame so the sleeve itself does not enter.
 	if style == "pistol":
-		return Vector3(0.06, -0.78, -0.12) if side == "r" else Vector3(-0.06, -0.90, -0.12)
+		return Vector3(0.08, -0.62, -0.16) if side == "r" else Vector3(-0.02, -0.64, -0.16)
 	if style == "throw" or style == "knife" or style == "melee":
 		return Vector3(0.16, -0.55, -0.18) if side == "r" else Vector3(-0.20, -0.72, -0.16)
 	if style == "bow":
@@ -224,7 +248,7 @@ static func _right_finger(style: String) -> Vector3:
 	# Where the knuckles point while the index is still nearly straight.
 	match style:
 		"pistol":
-			return Vector3(0.05, 0.88, -0.47)
+			return Vector3(0.04, -0.42, -0.90)
 		"bow":
 			return Vector3(-0.55, -0.45, -0.70)
 		"knife", "melee", "bat":
@@ -257,14 +281,16 @@ static func _left_finger(style: String, left_pose: String) -> Vector3:
 		return Vector3(0.05, -0.15, -0.98)
 	match style:
 		"pistol":
-			return Vector3(0.15, -0.20, -0.96)
+			# Same direction as the firing hand so the support glove closes onto it.
+			return Vector3(0.04, -0.50, -0.86)
 		"bow":
 			return Vector3(0.15, -0.10, -0.98)
 		"bat":
 			return Vector3(-0.05, -0.20, -0.97)
 		_:
-			# Forward under the barrel, a little inward.
-			return Vector3(0.18, 0.08, -0.98)
+			# Up the far side of the handguard. Curl closes the fingers onto the wood
+			# instead of leaving them stuck out beside the barrel.
+			return Vector3(-0.42, 0.78, -0.42)
 
 
 static func _left_palm(style: String, left_pose: String) -> Vector3:
@@ -276,41 +302,33 @@ static func _left_palm(style: String, left_pose: String) -> Vector3:
 		return Vector3(-0.15, 0.35, 0.92)
 	match style:
 		"pistol":
-			return Vector3(0.80, 0.45, 0.35)
+			return Vector3(0.45, 0.78, 0.35)
 		"bow":
 			return Vector3(-0.85, 0.15, 0.40)
 		"bat":
 			return Vector3(-0.90, -0.10, 0.35)
 		_:
-			# Palm up, into the underside of the handguard.
-			return Vector3(0.08, 0.96, 0.18)
+			# Palm up into the barrel, tilted a little toward the camera (the near side).
+			return Vector3(0.12, 0.94, 0.28)
 
 
 static func _curl_table(name: String) -> Dictionary:
 	match name:
 		"pistol":
 			return {
-				"index": [1.05, 1.15, 0.75],
-				"middle": [1.30, 1.40, 0.95],
-				"ring": [1.40, 1.50, 1.00],
-				"pinky": [1.40, 1.40, 0.95],
-				"thumb": [1.05, 0.85, 0.45],
+				"index": [0.28, 0.14, 0.08],
+				"middle": [1.35, 1.45, 1.00],
+				"ring": [1.45, 1.50, 1.05],
+				"pinky": [1.45, 1.40, 0.95],
+				"thumb": [0.90, 0.70, 0.40],
 			}
-		"cup":
+		"cup", "pump":
 			return {
-				"index": [0.85, 0.55, 0.28],
-				"middle": [0.95, 0.65, 0.32],
-				"ring": [1.05, 0.70, 0.36],
-				"pinky": [1.10, 0.72, 0.36],
-				"thumb": [0.45, 0.55, 0.28],
-			}
-		"pump":
-			return {
-				"index": [0.95, 0.70, 0.40],
-				"middle": [1.05, 0.80, 0.48],
-				"ring": [1.10, 0.85, 0.50],
-				"pinky": [1.15, 0.85, 0.50],
-				"thumb": [0.50, 0.65, 0.35],
+				"index": [1.25, 1.20, 0.85],
+				"middle": [1.35, 1.25, 0.90],
+				"ring": [1.40, 1.30, 0.92],
+				"pinky": [1.35, 1.20, 0.85],
+				"thumb": [0.35, 0.22, 0.12],
 			}
 		"fist":
 			return {
@@ -338,11 +356,11 @@ static func _curl_table(name: String) -> Dictionary:
 			}
 		"pistol_support":
 			return {
-				"index": [0.85, 0.65, 0.35],
-				"middle": [0.95, 0.75, 0.42],
-				"ring": [1.05, 0.80, 0.45],
-				"pinky": [1.10, 0.80, 0.45],
-				"thumb": [0.50, 0.60, 0.32],
+				"index": [1.30, 1.25, 0.90],
+				"middle": [1.40, 1.35, 0.95],
+				"ring": [1.45, 1.35, 0.95],
+				"pinky": [1.40, 1.25, 0.85],
+				"thumb": [1.20, 0.95, 0.60],
 			}
 		"bow_grip":
 			return {
@@ -371,7 +389,7 @@ static func _curl_table(name: String) -> Dictionary:
 			}
 
 
-static func _pose_arm(skel: Skeleton3D, side: String, shoulder: Vector3, wrist: Vector3, finger_dir: Vector3, palm_dir: Vector3, bend: Vector3, dorsal: Vector3, curl_name: String) -> void:
+static func _pose_arm(skel: Skeleton3D, side: String, shoulder: Vector3, wrist: Vector3, finger_dir: Vector3, palm_dir: Vector3, bend: Vector3, dorsal: Vector3, curl_name: String, roll: float = 0.0) -> void:
 	var upper := skel.find_bone("bicep." + side)
 	var fore := skel.find_bone("forearm." + side)
 	var wrist_b := skel.find_bone("wrist." + side)
@@ -384,6 +402,8 @@ static func _pose_arm(skel: Skeleton3D, side: String, shoulder: Vector3, wrist: 
 	_aim_bone(skel, upper, shoulder, upper_dir, dorsal)
 	_aim_bone(skel, fore, elbow, fore_dir, dorsal)
 	var hand := _hand_basis(finger_dir, palm_dir)
+	if absf(roll) > 0.001:
+		hand = hand * Basis(Vector3.UP, roll)
 	hand = _limit_bend(hand, fore_dir, WRIST_BEND_MAX)
 	var wrist_xf := Transform3D(hand, wrist)
 	skel.set_bone_global_pose_override(wrist_b, wrist_xf, 1.0, true)

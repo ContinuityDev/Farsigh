@@ -104,13 +104,13 @@ func _setup_poses() -> void:
 	# Pitch looks slightly down onto the receiver. Yaw is a few degrees, not a
 	# side-on presentation.
 	_base_pos = {
-		GameState.WeaponId.PISTOL: Vector3(0.048, -0.105, -0.32),
-		GameState.WeaponId.MACHINE_PISTOL: Vector3(0.050, -0.110, -0.34),
-		GameState.WeaponId.RIFLE: Vector3(0.062, -0.255, -0.46),
-		GameState.WeaponId.SMG: Vector3(0.058, -0.245, -0.44),
-		GameState.WeaponId.SHOTGUN: Vector3(0.060, -0.250, -0.48),
-		GameState.WeaponId.SNIPER: Vector3(0.058, -0.250, -0.50),
-		GameState.WeaponId.LMG: Vector3(0.064, -0.250, -0.48),
+		GameState.WeaponId.PISTOL: Vector3(0.055, -0.155, -0.30),
+		GameState.WeaponId.MACHINE_PISTOL: Vector3(0.058, -0.160, -0.32),
+		GameState.WeaponId.RIFLE: Vector3(0.28, -0.30, -0.40),
+		GameState.WeaponId.SMG: Vector3(0.24, -0.28, -0.38),
+		GameState.WeaponId.SHOTGUN: Vector3(0.28, -0.30, -0.42),
+		GameState.WeaponId.SNIPER: Vector3(0.26, -0.30, -0.44),
+		GameState.WeaponId.LMG: Vector3(0.28, -0.30, -0.42),
 		GameState.WeaponId.BOW: Vector3(0.04, -0.16, -0.42),
 		GameState.WeaponId.CROSSBOW: Vector3(0.05, -0.18, -0.42),
 		GameState.WeaponId.KNIFE: Vector3(0.08, -0.14, -0.34),
@@ -120,13 +120,13 @@ func _setup_poses() -> void:
 		GameState.WeaponId.BAT: Vector3(0.10, -0.14, -0.40),
 	}
 	_base_rot = {
-		GameState.WeaponId.PISTOL: Vector3(8.0, 3.0, 0.0),
-		GameState.WeaponId.MACHINE_PISTOL: Vector3(8.0, 3.0, 0.0),
-		GameState.WeaponId.RIFLE: Vector3(6.0, 5.0, 0.0),
-		GameState.WeaponId.SMG: Vector3(6.0, 4.0, 0.0),
-		GameState.WeaponId.SHOTGUN: Vector3(6.0, 4.0, 0.0),
-		GameState.WeaponId.SNIPER: Vector3(6.0, 4.0, 0.0),
-		GameState.WeaponId.LMG: Vector3(6.0, 4.0, 0.0),
+		GameState.WeaponId.PISTOL: Vector3(6.0, 4.0, 2.0),
+		GameState.WeaponId.MACHINE_PISTOL: Vector3(6.0, 4.0, 2.0),
+		GameState.WeaponId.RIFLE: Vector3(4.0, 26.0, -3.0),
+		GameState.WeaponId.SMG: Vector3(4.0, 24.0, -3.0),
+		GameState.WeaponId.SHOTGUN: Vector3(4.0, 24.0, -3.0),
+		GameState.WeaponId.SNIPER: Vector3(4.0, 22.0, -3.0),
+		GameState.WeaponId.LMG: Vector3(4.0, 24.0, -3.0),
 		GameState.WeaponId.BOW: Vector3(4.0, 6.0, 0.0),
 		GameState.WeaponId.CROSSBOW: Vector3(8.0, 8.0, 0.0),
 		GameState.WeaponId.KNIFE: Vector3(-6.0, 8.0, -8.0),
@@ -1438,10 +1438,19 @@ func _process(delta: float) -> void:
 		var sample: Dictionary = FpReload.sample(_reload_kind, _reload_p, _reload_empty)
 		offset_p += sample["pos"]
 		offset_r += sample["rot"]
-		# Hip guns sit on the bottom edge. Bring the weapon up so the reload
-		# hand actually enters the frame. The stage clock is unchanged.
-		offset_p.y += 0.14
-		offset_p.z += 0.06
+		# Hip long guns sit cropped off the bottom-right. Bring them up and
+		# back toward centre so the reload hand enters, then the pose returns.
+		# A pistol is already near centre, so it only lifts. The stage clock
+		# is unchanged.
+		var compact_reload := _active_id == GameState.WeaponId.PISTOL or _active_id == GameState.WeaponId.MACHINE_PISTOL
+		if compact_reload:
+			offset_p.y += 0.10
+			offset_p.z += 0.04
+		else:
+			offset_p.x -= 0.12
+			offset_p.y += 0.20
+			offset_p.z += 0.08
+			offset_r.y -= 14.0
 		_drive_reload(str(sample["stage"]), float(sample["u"]))
 		_tick_mag_drop(delta)
 	else:

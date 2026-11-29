@@ -675,7 +675,7 @@ func _snap_arms() -> void:
 		await _snap("q_rifle_ads")
 		await _arms_show(wm, vm, cam, guns[0], false)
 		if is_instance_valid(vm) and vm.has_method("scrub_reload"):
-			vm.scrub_reload(0.36, "mag", false)
+			vm.scrub_reload(0.66, "mag", false)
 		await get_tree().process_frame
 		await _snap("q_rifle_tac")
 		await _arms_show(wm, vm, cam, guns[2], false)

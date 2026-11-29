@@ -290,11 +290,11 @@ def build_palm(prim: Prim, wrist: Bone, side: str):
     sign = 1.0 if side == "r" else -1.0
     g = wrist.global_matrix()
     sections = [
-        (0.00, 0.026, 0.016, 0.000),
-        (0.22, 0.030, 0.017, 0.002),
-        (0.50, 0.034, 0.018, 0.003),
-        (0.78, 0.036, 0.016, 0.004),
-        (1.00, 0.034, 0.014, 0.004),
+        (0.00, 0.032, 0.020, 0.000),
+        (0.22, 0.038, 0.022, 0.003),
+        (0.50, 0.044, 0.024, 0.004),
+        (0.78, 0.046, 0.022, 0.005),
+        (1.00, 0.042, 0.020, 0.004),
     ]
     rows = []
     for si, (s, rx, rz, bulge) in enumerate(sections):
@@ -339,9 +339,9 @@ def bone_segment(prim: Prim, bone: Bone, length: float, r0: float, r1: float, ov
         t = i / (steps - 1)
         y = -overlap + t * (length + overlap)
         # Pinch at the joint, fuller through the pad.
-        pinch = 0.86 + 0.14 * np.sin(t * np.pi)
+        pinch = 0.94 + 0.06 * np.sin(t * np.pi)
         if i == steps - 1:
-            pinch = 0.72
+            pinch = 0.88
         rx = (r0 + (r1 - r0) * t) * pinch
         rz = rx * flat
         center = g @ np.array([0.0, y, 0.0, 1.0])
@@ -401,24 +401,24 @@ def leather(size: int = 256) -> bytes:
     img = bytearray(size * size * 4)
     for y in range(size):
         for x in range(size):
-            n = int(noise[y, x])
-            # Dark tactical glove, light enough that fingers separate from the gun.
-            band = 1.0 if 140 < y < 200 else 0.0
-            r = 78 + n + int(18 * band)
-            g = 74 + n + int(16 * band)
-            b = 62 + n + int(12 * band)
-            if y % 40 == 0 or x % 52 == 0:
-                r, g, b = 24, 26, 22
+            n = int(noise[y, x]) - 8
+            # Olive drab (#5a5a3a), with a little grain so the glove is not flat.
+            r = 90 + n
+            g = 90 + int(n * 0.85)
+            b = 58 + int(n * 0.45)
+            if y % 37 == 0:
+                r, g, b = 62, 64, 40
             i = (y * size + x) * 4
             img[i : i + 4] = bytes((r, g, b, 255))
     return png_rgba(size, size, bytes(img))
 
 
 FINGERS = {
-    "index": {"pos": np.array([0.024, PALM - 0.002, 0.006]), "dir": np.array([0.06, 0.99, 0.04]), "len": (0.046, 0.028, 0.022), "r": 0.0115},
-    "middle": {"pos": np.array([0.007, PALM, 0.008]), "dir": np.array([0.0, 1.0, 0.03]), "len": (0.050, 0.030, 0.024), "r": 0.0120},
-    "ring": {"pos": np.array([-0.010, PALM - 0.002, 0.006]), "dir": np.array([-0.06, 0.99, 0.03]), "len": (0.046, 0.028, 0.022), "r": 0.0112},
-    "pinky": {"pos": np.array([-0.026, PALM - 0.008, 0.004]), "dir": np.array([-0.14, 0.98, 0.02]), "len": (0.034, 0.022, 0.018), "r": 0.0095},
+    # Bases sit inside each other so a closed hand is one glove, not four spikes.
+    "index": {"pos": np.array([0.014, PALM - 0.004, 0.004]), "dir": np.array([0.04, 0.99, 0.02]), "len": (0.040, 0.026, 0.020), "r": 0.0175},
+    "middle": {"pos": np.array([0.004, PALM - 0.002, 0.005]), "dir": np.array([0.0, 1.0, 0.02]), "len": (0.044, 0.028, 0.022), "r": 0.0185},
+    "ring": {"pos": np.array([-0.006, PALM - 0.004, 0.004]), "dir": np.array([-0.04, 0.99, 0.02]), "len": (0.040, 0.026, 0.020), "r": 0.0170},
+    "pinky": {"pos": np.array([-0.015, PALM - 0.008, 0.002]), "dir": np.array([-0.08, 0.99, 0.01]), "len": (0.032, 0.022, 0.016), "r": 0.0155},
 }
 
 
@@ -443,11 +443,11 @@ def add_hand_bones(parent_wrist: Bone, side: str, bones: list[Bone]):
             made.append((b, length, spec["r"] * (0.92 ** ji)))
             prev = b
     # Thumb: opposed, nail facing out and back.
-    thumb_pos = np.array([0.034 * sign, 0.026, -0.010])
-    thumb_dir = _norm(np.array([0.78 * sign, 0.42, -0.42]))
+    thumb_pos = np.array([0.028 * sign, 0.022, -0.008])
+    thumb_dir = _norm(np.array([0.72 * sign, 0.48, -0.40]))
     nail = np.array([0.25 * sign, 0.35, 0.85])
-    lengths = (0.034, 0.024, 0.018)
-    radii = (0.011, 0.0095, 0.0082)
+    lengths = (0.032, 0.022, 0.016)
+    radii = (0.016, 0.0145, 0.0125)
     prev = parent_wrist
     local_pos = thumb_pos
     for ji, length in enumerate(lengths):
@@ -466,7 +466,7 @@ def build_fingers(prim: Prim, segs: list[tuple]):
     for bone, length, radius in segs:
         # Last segment gets a tighter tip.
         r1 = radius * 0.78
-        grid = bone_segment(prim, bone, length, radius, r1, length * 0.34, 0.78)
+        grid = bone_segment(prim, bone, length, radius, r1, length * 0.55, 0.90)
         if bone.name.startswith("finger_") and bone.name.split(".")[0].endswith("3"):
             cap_tip(prim, grid, bone)
 
